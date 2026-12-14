@@ -11,6 +11,17 @@ const frame = {
   height: 1920,
 };
 
+const quoteLayout = {
+  maxWidth: 720,
+  maxHeight: 1280,
+  horizontalPadding: 58,
+  verticalPadding: 58,
+  minWidth: 360,
+  minHeight: 240,
+  maxFontSize: 128,
+  minFontSize: 34,
+};
+
 const TIKTOK_SAFE_ZONE = {
   contentLeftMargin: 120,
   rightIconColumnWidth: 160,
@@ -23,29 +34,18 @@ const state = reactive({
   photo: null,
   brightness: 100,
   contrast: 120,
-  zoom: 1,
-  panX: 0,
-  panY: 0,
   boxX: 138,
   boxY: 685,
   boxWidth: 600,
   boxHeight: 270,
-  quoteAreaMode: 'white',
   quoteAreaBrightness: 100,
-  quoteAreaOpacity: 0,
+  quoteAreaOpacity: 40,
   quoteAreaContrast: 120,
   logoText: 'DiaUno',
   logoSize: 90,
   logoColor: '#ffffff',
   fontSize: 76,
   autoFit: true,
-  author: '',
-  backgroundMode: 'black',
-  solidColor: '#2979E1',
-  gradientStart: '#2979E1',
-  gradientEnd: '#123D86',
-  quoteColor: '#ffffff',
-  selectedPreset: 'default-blue',
   showTiktokGuide: false,
 });
 
@@ -69,10 +69,6 @@ function onPhotoSelected(event) {
     image.addEventListener('load', () => {
       state.photo = image;
       previewUrl.value = reader.result;
-      state.backgroundMode = 'photo';
-      state.panX = 0;
-      state.panY = 0;
-      state.zoom = 1;
       renderFrame();
     });
     image.src = reader.result;
@@ -80,21 +76,13 @@ function onPhotoSelected(event) {
   reader.readAsDataURL(file);
 }
 
-function clearPhoto() {
-  state.photo = null;
-  previewUrl.value = '';
-  state.backgroundMode = 'black';
-  if (fileInputRef.value) fileInputRef.value.value = '';
-  renderFrame();
-}
-
 function getPhotoPlacement() {
-  const scale = Math.max(frame.width / state.photo.width, frame.height / state.photo.height) * state.zoom;
+  const scale = Math.max(frame.width / state.photo.width, frame.height / state.photo.height);
   const width = state.photo.width * scale;
   const height = state.photo.height * scale;
   return {
-    x: (frame.width - width) / 2 + state.panX,
-    y: (frame.height - height) / 2 + state.panY,
+    x: (frame.width - width) / 2,
+    y: (frame.height - height) / 2,
     width,
     height,
   };
@@ -135,12 +123,13 @@ function createProcessedPhotoSurface(brightness, contrast, region = { x: 0, y: 0
 }
 
 function drawBackground(ctx) {
-  ctx.fillStyle = '#000000';
+  ctx.fillStyle = '#171717';
   ctx.fillRect(0, 0, frame.width, frame.height);
-  if (!state.photo) return;
+  if (!state.photo) return false;
 
-  const photoSurface = createProcessedPhotoSurface(state.brightness, state.contrast);
-  ctx.drawImage(photoSurface, 0, 0, frame.width, frame.height);
+  const surface = createProcessedPhotoSurface(state.brightness, state.contrast);
+  ctx.drawImage(surface, 0, 0, frame.width, frame.height);
+  return true;
 }
 
 const drag = { mode: null, startX: 0, startY: 0, originX: 0, originY: 0, originWidth: 0, originHeight: 0 };
@@ -149,17 +138,19 @@ function pointerPosition(event) {
   return { x: (event.clientX - bounds.left) * frame.width / bounds.width, y: (event.clientY - bounds.top) * frame.height / bounds.height };
 }
 function onCanvasPointerDown(event) {
+  if (!state.photo) return;
   const { x, y } = pointerPosition(event);
   const within = x >= state.boxX && x <= state.boxX + state.boxWidth && y >= state.boxY && y <= state.boxY + state.boxHeight;
   const nearRight = x >= state.boxX + state.boxWidth - 32 && y >= state.boxY && y <= state.boxY + state.boxHeight;
   const nearBottom = y >= state.boxY + state.boxHeight - 32 && x >= state.boxX && x <= state.boxX + state.boxWidth;
-  drag.mode = nearRight && nearBottom ? 'resize-both' : nearRight ? 'resize-x' : nearBottom ? 'resize-y' : within ? 'box' : 'photo';
+  drag.mode = nearRight && nearBottom ? 'resize-both' : nearRight ? 'resize-x' : nearBottom ? 'resize-y' : within ? 'box' : null;
+  if (!drag.mode) return;
   drag.startX = x; drag.startY = y;
-  drag.originX = drag.mode === 'photo' ? state.panX : state.boxX;
-  drag.originY = drag.mode === 'photo' ? state.panY : state.boxY;
+  drag.originX = state.boxX;
+  drag.originY = state.boxY;
   drag.originWidth = state.boxWidth;
   drag.originHeight = state.boxHeight;
-  canvasRef.value.style.cursor = drag.mode === 'resize-x' ? 'ew-resize' : drag.mode === 'resize-y' ? 'ns-resize' : drag.mode === 'resize-both' ? 'nwse-resize' : 'grabbing';
+  canvasRef.value.style.cursor = drag.mode === 'resize-x' ? 'ew-resize' : drag.mode === 'resize-y' ? 'ns-resize' : drag.mode === 'resize-both' ? 'nwse-resize' : 'move';
   canvasRef.value.setPointerCapture(event.pointerId);
 }
 function onCanvasPointerMove(event) {
@@ -174,12 +165,11 @@ function onCanvasPointerMove(event) {
   if (drag.mode === 'resize-y' || drag.mode === 'resize-both') {
     state.boxHeight = Math.max(180, Math.min(frame.height - state.boxY, drag.originHeight + dy));
   }
-  if (drag.mode === 'photo') { state.panX = drag.originX + dx; state.panY = drag.originY + dy; }
   renderFrame();
 }
 function onCanvasPointerUp() {
   drag.mode = null;
-  if (canvasRef.value) canvasRef.value.style.cursor = 'grab';
+  if (canvasRef.value) canvasRef.value.style.cursor = 'default';
 }
 
 function wrapTextLine(ctx, text, maxWidth) {
@@ -227,6 +217,52 @@ function fitQuote(ctx, quote, maxWidth, maxHeight) {
   return { size, lines, lineHeight };
 }
 
+function updateQuoteLayout() {
+  const ctx = canvasRef.value?.getContext('2d');
+  if (!ctx) return;
+
+  const quote = state.quote.trim().replace(/^["“”]+|["“”]+$/g, '') || 'Escribe tu quote aquí.';
+  const previousCenterX = state.boxX + state.boxWidth / 2;
+  const previousCenterY = state.boxY + state.boxHeight / 2;
+  let layout = null;
+
+  for (let size = quoteLayout.maxFontSize; size >= quoteLayout.minFontSize; size -= 2) {
+    ctx.font = `600 ${size}px ${quoteFont.value}`;
+    const lines = wrapText(ctx, quote, quoteLayout.maxWidth - quoteLayout.horizontalPadding * 2);
+    const textWidth = Math.max(...lines.map((line) => ctx.measureText(line).width));
+    const width = Math.max(
+      quoteLayout.minWidth,
+      Math.min(quoteLayout.maxWidth, Math.ceil(textWidth + quoteLayout.horizontalPadding * 2)),
+    );
+    const height = Math.max(
+      quoteLayout.minHeight,
+      Math.ceil(lines.length * size * 1.22 + quoteLayout.verticalPadding * 2),
+    );
+
+    if (height <= quoteLayout.maxHeight) {
+      layout = { size, width, height };
+      break;
+    }
+  }
+
+  if (!layout) {
+    layout = {
+      size: quoteLayout.minFontSize,
+      width: quoteLayout.maxWidth,
+      height: quoteLayout.maxHeight,
+    };
+  }
+
+  state.fontSize = layout.size;
+  state.boxWidth = layout.width;
+  state.boxHeight = layout.height;
+  state.boxX = Math.max(0, Math.min(frame.width - layout.width, previousCenterX - layout.width / 2));
+  state.boxY = Math.max(
+    80,
+    Math.min(frame.height - 320 - layout.height, previousCenterY - layout.height / 2),
+  );
+}
+
 function drawCenteredText(ctx, lines, x, y, lineHeight) {
   lines.forEach((line, index) => {
     ctx.fillText(line, x, y + index * lineHeight);
@@ -272,33 +308,26 @@ function renderFrame() {
   canvas.width = frame.width;
   canvas.height = frame.height;
 
-  drawBackground(ctx);
+  if (!drawBackground(ctx)) {
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '600 56px Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Sube una foto para comenzar', frame.width / 2, frame.height / 2);
+    return;
+  }
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  if (state.quoteAreaMode === 'white') {
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(state.boxX, state.boxY, state.boxWidth, state.boxHeight);
-  } else if (state.photo) {
-    const quotePhoto = createProcessedPhotoSurface(
-      state.quoteAreaBrightness,
-      state.quoteAreaContrast,
-      { x: state.boxX, y: state.boxY, width: state.boxWidth, height: state.boxHeight },
-    );
-    ctx.drawImage(quotePhoto, state.boxX, state.boxY, state.boxWidth, state.boxHeight);
-    if (state.quoteAreaOpacity > 0) {
-      ctx.fillStyle = `rgba(255,255,255,${state.quoteAreaOpacity / 100})`;
-      ctx.fillRect(state.boxX, state.boxY, state.boxWidth, state.boxHeight);
-    }
-  } else {
-    const level = Math.round(35 + state.quoteAreaBrightness * 0.75);
-    ctx.fillStyle = `rgb(${level}, ${level}, ${level})`;
-    ctx.fillRect(state.boxX, state.boxY, state.boxWidth, state.boxHeight);
-  }
-  const quote = state.quote.trim()
-    ? `"${state.quote.trim().replace(/^["“”]+|["“”]+$/g, '')}"`
-    : '"Your quote goes here."';
+  const quotePhoto = createProcessedPhotoSurface(
+    state.quoteAreaBrightness,
+    state.quoteAreaContrast,
+    { x: state.boxX, y: state.boxY, width: state.boxWidth, height: state.boxHeight },
+  );
+  ctx.drawImage(quotePhoto, state.boxX, state.boxY, state.boxWidth, state.boxHeight);
+  ctx.fillStyle = `rgba(255,255,255,${state.quoteAreaOpacity / 100})`;
+  ctx.fillRect(state.boxX, state.boxY, state.boxWidth, state.boxHeight);
   const cleanQuote = state.quote.trim().replace(/^["“”]+|["“”]+$/g, '') || 'Escribe tu quote aquí.';
   const padding = 58;
   const fitted = fitQuote(ctx, cleanQuote, state.boxWidth - padding * 2, state.boxHeight - padding * 2);
@@ -322,6 +351,10 @@ function canvasToBlob() {
 }
 
 async function downloadPng() {
+  if (!state.photo) {
+    status.value = 'Sube una foto para continuar.';
+    return;
+  }
   renderFrame();
   const blob = await canvasToBlob();
   if (!blob) return;
@@ -335,6 +368,10 @@ async function downloadPng() {
 }
 
 async function copyImage() {
+  if (!state.photo) {
+    status.value = 'Sube una foto para continuar.';
+    return;
+  }
   renderFrame();
   const blob = await canvasToBlob();
   if (!blob) return;
@@ -350,6 +387,10 @@ async function copyImage() {
 }
 
 async function shareImage() {
+  if (!state.photo) {
+    status.value = 'Sube una foto para continuar.';
+    return;
+  }
   renderFrame();
   const blob = await canvasToBlob();
   if (!blob) return;
@@ -378,8 +419,13 @@ watch(
   { deep: true },
 );
 
+watch(() => state.quote, updateQuoteLayout);
+
 onMounted(() => {
-  document.fonts?.ready.then(renderFrame);
+  document.fonts?.ready.then(() => {
+    updateQuoteLayout();
+    renderFrame();
+  });
   renderFrame();
 });
 </script>
@@ -393,10 +439,10 @@ onMounted(() => {
           <h1>DiaUno Frame</h1>
         </div>
         <div class="toolbar-actions">
-          <button type="button" class="icon-button" @click="copyImage" aria-label="Copy image">
+          <button type="button" class="icon-button" @click="copyImage" aria-label="Copy image" :disabled="!state.photo">
             Copy
           </button>
-          <button type="button" class="primary-button" @click="downloadPng">
+          <button type="button" class="primary-button" @click="downloadPng" :disabled="!state.photo">
             Download PNG
           </button>
         </div>
@@ -415,10 +461,8 @@ onMounted(() => {
           <div class="box-resize-handle box-resize-handle--right" :style="{ left: `${(state.boxX + state.boxWidth - 6) / frame.width * 100}%`, top: `${(state.boxY + state.boxHeight / 2 - 18) / frame.height * 100}%` }" aria-hidden="true"></div>
           <div class="box-resize-handle box-resize-handle--bottom" :style="{ left: `${(state.boxX + state.boxWidth / 2 - 18) / frame.width * 100}%`, top: `${(state.boxY + state.boxHeight - 6) / frame.height * 100}%` }" aria-hidden="true"></div>
           <div class="box-resize-handle box-resize-handle--corner" :style="{ left: `${(state.boxX + state.boxWidth - 18) / frame.width * 100}%`, top: `${(state.boxY + state.boxHeight - 18) / frame.height * 100}%` }" aria-hidden="true"></div>
-
           <div v-if="state.showTiktokGuide" class="tiktok-guide" aria-hidden="true">
             <div class="tiktok-guide__safe-outline"></div>
-
             <div class="tiktok-guide__icon-rail">
               <div class="tiktok-guide__icon tiktok-guide__icon--avatar">🙂</div>
               <div class="tiktok-guide__icon">
@@ -439,7 +483,6 @@ onMounted(() => {
               </div>
               <div class="tiktok-guide__icon tiktok-guide__icon--disc">🎵</div>
             </div>
-
             <div class="tiktok-guide__caption-zone">
               <span class="tiktok-guide__caption-line">@username</span>
               <span class="tiktok-guide__caption-line tiktok-guide__caption-line--muted">
@@ -451,100 +494,47 @@ onMounted(() => {
       </div>
 
       <div class="share-row">
-        <button type="button" class="secondary-button" @click="shareImage">
+        <button type="button" class="secondary-button" @click="shareImage" :disabled="!state.photo">
           Share
         </button>
         <p role="status">{{ status }}</p>
       </div>
     </section>
 
-    <aside class="controls-panel" aria-label="Quote frame controls">
+    <aside class="controls-panel" aria-label="Quote and photo">
       <fieldset>
-        <legend>Background</legend>
-        <div class="segmented segmented--pair">
-          <label>
-            <input v-model="state.backgroundMode" type="radio" value="black" />
-            <span>Black</span>
-          </label>
-          <label>
-            <input v-model="state.backgroundMode" type="radio" value="photo" />
-            <span>Photo</span>
-          </label>
-        </div>
-
-        <div v-if="state.backgroundMode === 'photo'" class="photo-control">
-          <input
-            ref="fileInputRef"
-            type="file"
-            accept="image/*"
-            class="hidden-input"
-            @change="onPhotoSelected"
-          />
-          <button type="button" class="secondary-button" @click="choosePhoto">
-            Upload Photo
-          </button>
-          <button
-            v-if="previewUrl"
-            type="button"
-            class="ghost-button"
-            @click="clearPhoto"
-          >
-            Remove
-          </button>
-        </div>
+        <legend>Foto</legend>
+        <input
+          ref="fileInputRef"
+          type="file"
+          accept="image/*"
+          class="hidden-input"
+          @change="onPhotoSelected"
+        />
+        <button type="button" class="secondary-button" @click="choosePhoto">
+          {{ previewUrl ? 'Cambiar foto' : 'Subir una foto' }}
+        </button>
+        <p v-if="!previewUrl" class="field-hint">Sube una foto para crear tu imagen.</p>
       </fieldset>
-
       <label class="field">
-        <span>Quote</span>
+        <span>Frase</span>
         <textarea v-model="state.quote" rows="6" />
       </label>
-
       <fieldset>
-        <legend>Quote background</legend>
-        <div class="segmented segmented--pair">
-          <label>
-            <input v-model="state.quoteAreaMode" type="radio" value="white" />
-            <span>White</span>
-          </label>
-          <label>
-            <input v-model="state.quoteAreaMode" type="radio" value="transparent" />
-            <span>Transparent</span>
-          </label>
-        </div>
-        <label v-if="state.quoteAreaMode === 'transparent'" class="range-field">
+        <legend>Quote background · Transparent</legend>
+        <label class="range-field">
           <span>Brillo {{ state.quoteAreaBrightness }}%</span>
           <input v-model.number="state.quoteAreaBrightness" min="25" max="175" step="5" type="range" />
         </label>
-        <label v-if="state.quoteAreaMode === 'transparent'" class="range-field">
+        <label class="range-field">
           <span>Opacidad {{ state.quoteAreaOpacity }}%</span>
           <input v-model.number="state.quoteAreaOpacity" min="0" max="100" step="5" type="range" />
         </label>
-        <label v-if="state.quoteAreaMode === 'transparent'" class="range-field">
+        <label class="range-field">
           <span>Contraste {{ state.quoteAreaContrast }}%</span>
           <input v-model.number="state.quoteAreaContrast" min="25" max="200" step="5" type="range" />
         </label>
       </fieldset>
-
-      <fieldset>
-        <legend>Type Size</legend>
-        <label class="toggle-row">
-          <input v-model="state.autoFit" type="checkbox" />
-          <span>Auto fit quote</span>
-        </label>
-        <label class="range-field">
-          <span>{{ state.fontSize }}px</span>
-          <input v-model.number="state.fontSize" min="38" max="128" step="2" type="range" />
-        </label>
-      </fieldset>
-
-      <fieldset>
-        <legend>Preview Guides</legend>
-        <label class="toggle-row">
-          <input v-model="state.showTiktokGuide" type="checkbox" />
-          <span>Show TikTok UI guide</span>
-        </label>
-      </fieldset>
-
       <fieldset>
         <legend>Logo color</legend>
         <div class="segmented segmented--pair">
@@ -557,6 +547,13 @@ onMounted(() => {
             <span>Black</span>
           </label>
         </div>
+      </fieldset>
+      <fieldset>
+        <legend>Preview Guides</legend>
+        <label class="toggle-row">
+          <input v-model="state.showTiktokGuide" type="checkbox" />
+          <span>Show TikTok UI guide</span>
+        </label>
       </fieldset>
     </aside>
   </main>
